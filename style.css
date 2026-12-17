@@ -281,6 +281,8 @@ body {
   flex: 1;
   padding: 24px 32px;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .workspace-header {
@@ -385,7 +387,7 @@ body {
   border-color: #117a65;
 }
 
-/* Dropzone */
+/* Dropzone Workspace */
 .dropzone {
   border: 1.5px dashed #cbd5e1;
   background-color: #f8fafc;
@@ -403,6 +405,115 @@ body {
   border-color: #117a65;
   background-color: #e6f4f1;
   color: #0f6856;
+}
+
+.dropzone-sep {
+  margin: 0 6px;
+  color: #9ca3af;
+}
+
+.dropzone-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #117a65;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dropzone-link:hover {
+  color: #0e6655;
+}
+
+/* Tampilan Awal (Belum Ada Bucket) */
+.empty-screen {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.empty-dropzone-card {
+  width: 100%;
+  max-width: 540px;
+  background-color: #ffffff;
+  border: 2px dashed #cbd5e1;
+  border-radius: 16px;
+  padding: 44px 36px;
+  text-align: center;
+  box-shadow: 0 4px 18px rgba(17, 24, 39, 0.04);
+  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.empty-dropzone-card.dragover {
+  border-color: #117a65;
+  background-color: #e6f4f1;
+  transform: scale(1.015);
+  box-shadow: 0 12px 28px rgba(17, 122, 101, 0.14);
+}
+
+.empty-dropzone-icon {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 18px;
+  border-radius: 16px;
+  background-color: #e6f4f1;
+  color: #117a65;
+  border: 1px solid rgba(17, 122, 101, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.empty-dropzone-card.dragover .empty-dropzone-icon {
+  background-color: #117a65;
+  color: #ffffff;
+}
+
+.empty-dropzone-card h2 {
+  font-size: 19px;
+  font-weight: 700;
+  color: #111827;
+  letter-spacing: -0.02em;
+  margin-bottom: 10px;
+}
+
+.empty-dropzone-desc {
+  font-size: 13.5px;
+  color: #6b7280;
+  line-height: 1.55;
+  max-width: 430px;
+  margin: 0 auto 22px;
+}
+
+.empty-dropzone-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.empty-dropzone-hint {
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.5;
+  padding-top: 14px;
+  border-top: 1px solid #f3f4f6;
+}
+
+.empty-dropzone-hint code {
+  background-color: #f3f4f6;
+  color: #374151;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11.5px;
 }
 
 /* Content Area */
@@ -510,14 +621,6 @@ body {
   padding: 5px 10px;
   font-size: 12px;
   border-radius: 6px;
-}
-
-.empty-screen {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 80vh;
-  color: #6b7280;
 }
 
 /* Modal Umum */
@@ -686,7 +789,6 @@ body {
 
 .preview-note {
   font-size: 12px;
-  color: #6b7280;
   background-color: #e6f4f1;
   border: 1px solid rgba(17, 122, 101, 0.16);
   color: #0f6856;
@@ -801,6 +903,45 @@ body {
   padding: 6px 10px;
 }
 
+/* Toast Notification */
+.toast-container {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 80;
+  pointer-events: none;
+}
+
+.toast {
+  background-color: #ffffff;
+  color: #1f2937;
+  border: 1px solid #e5e7eb;
+  border-left: 4px solid #117a65;
+  border-radius: 10px;
+  padding: 11px 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  max-width: 340px;
+  box-shadow: 0 10px 24px rgba(17, 24, 39, 0.12);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.toast.toast-warn {
+  border-left-color: #b45309;
+}
+
+.toast.toast-error {
+  border-left-color: #dc2626;
+}
+
+.toast.hide {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
 .hidden {
   display: none !important;
 }
@@ -814,5 +955,9 @@ body {
   .item-meta {
     width: 100%;
     justify-content: flex-start;
+  }
+
+  .empty-dropzone-card {
+    padding: 32px 22px;
   }
 }

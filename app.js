@@ -1,7 +1,13 @@
 // Inisialisasi Database IndexedDB agar file asli tersimpan permanen di browser
 const DB_NAME = "CloudBucketStorageDB";
 const DB_VERSION = 1;
+const ALLOWED_EXT = ["pdf", "doc", "docx", "xls", "xlsx", "jpg", "jpeg", "png"];
+
 let db = null;
+
+// Cache ringan (tanpa dataBlob agar pindah bucket & pencarian cepat)
+let bucketsCache = [];
+let itemsCache = [];
 
 // State aplikasi
 let activeBucket = null;
@@ -9,6 +15,25 @@ let currentPath = ""; // "" = root bucket, "Data_Mahasiswa" = dalam folder
 let searchQuery = "";
 let currentPreviewUrl = null;
 let renameTarget = null;
+let searchTimer = null;
+
+// Lazy-loader script eksternal (Excel & Word hanya dimuat saat dibutuhkan)
+const loadedScripts = {};
+function loadExternalScript(src) {
+  if (loadedScripts[src]) return loadedScripts[src];
+  loadedScripts[src] = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.async = true;
+    s.onload = resolve;
+    s.onerror = () => {
+      delete loadedScripts[src];
+      reject(new Error(`Gagal memuat ${src}`));
+    };
+    document.head.appendChild(s);
+  });
+  return loadedScripts[src];
+}
 
 // Ikon SVG inline (tetap tampil offline)
 const BUCKET_ICON_SVG = `
@@ -23,6 +48,22 @@ const CHEVRON_ICON_SVG = `
     <polyline points="9 18 15 12 9 6"></polyline>
   </svg>
 `;
+
+// Notifikasi toast non-blocking
+function showToast(message, variant = "success", duration = 3800) {
+  const container = document.getElementById("toast-container");
+  if (!container) return;
+
+  const toast = document.createElement("div");
+  toast.className = `toast ${variant === "warn" ? "toast-warn" : variant === "error" ? "toast-error" : ""}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+
+  setTimeout(() => {
+    toast.classList.add("hide");
+    setTimeout(() => toast.remove(), 260);
+  }, duration);
+}
 
 // Buka koneksi IndexedDB
 function initDB() {
@@ -52,20 +93,29 @@ function initDB() {
   });
 }
 
-// Helper operasi database
-function getAllBuckets() {
+// Muat ulang cache metadata (tanpa menyimpan dataBlob di RAM)
+function refreshCache() {
   return new Promise((resolve) => {
-    const tx = db.transaction("buckets", "readonly");
-    const req = tx.objectStore("buckets").getAll();
-    req.onsuccess = () => resolve(req.result || []);
-  });
-}
+    const tx = db.transaction(["buckets", "items"], "readonly");
+    const bReq = tx.objectStore("buckets").getAll();
+    const iReq = tx.objectStore("items").getAll();
 
-function getAllItems() {
-  return new Promise((resolve) => {
-    const tx = db.transaction("items", "readonly");
-    const req = tx.objectStore("items").getAll();
-    req.onsuccess = () => resolve(req.result || []);
+    let buckets = [];
+    let items = [];
+
+    bReq.onsuccess = () => {
+      buckets = bReq.result || [];
+    };
+
+    iReq.onsuccess = () => {
+      items = (iReq.result || []).map(({ dataBlob, ...meta }) => meta);
+    };
+
+    tx.oncomplete = () => {
+      bucketsCache = buckets;
+      itemsCache = items;
+      resolve();
+    };
   });
 }
 
@@ -101,17 +151,35 @@ function getFileExtension(name) {
   return name.slice(idx + 1).toLowerCase();
 }
 
-// Render ulang seluruh tampilan
-async function renderApp() {
-  const buckets = await getAllBuckets();
-  const allItems = await getAllItems();
+function sanitizeBucketName(raw) {
+  return (
+    raw
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, "-")
+      .replace(/[^a-z0-9._-]/g, "") || "bucket-baru"
+  );
+}
 
-  // Hitung total ukuran terpakai di seluruh bucket
+function isIgnoredSystemFile(name) {
+  const lower = name.toLowerCase();
+  return (
+    lower === ".ds_store" ||
+    lower === "thumbs.db" ||
+    lower === "desktop.ini" ||
+    name.startsWith("~$")
+  );
+}
+
+// Render cepat dari cache metadata
+function renderFromCache() {
+  const buckets = bucketsCache;
+  const allItems = itemsCache;
+
   const totalBytes = allItems.reduce((sum, item) => sum + (item.size || 0), 0);
   document.getElementById("storage-summary").textContent =
     `Total terpakai: ${formatBytes(totalBytes)} di ${buckets.length} bucket`;
 
-  // Render daftar bucket di sidebar
   const bucketListEl = document.getElementById("bucket-list");
   bucketListEl.innerHTML = "";
 
@@ -162,7 +230,7 @@ async function renderApp() {
       currentPath = "";
       searchQuery = "";
       document.getElementById("search-input").value = "";
-      renderApp();
+      renderFromCache();
     };
     bucketListEl.appendChild(div);
   });
@@ -171,7 +239,12 @@ async function renderApp() {
   renderContent(allItems);
 }
 
-// Render navigasi breadcrumb kapsul (Bucket / Folder / Jumlah item)
+async function renderApp() {
+  await refreshCache();
+  renderFromCache();
+}
+
+// Render navigasi breadcrumb kapsul
 function renderBreadcrumb(allItems = []) {
   const bcEl = document.getElementById("breadcrumb");
   bcEl.innerHTML = "";
@@ -186,7 +259,7 @@ function renderBreadcrumb(allItems = []) {
   rootSpan.textContent = activeBucket;
   rootSpan.onclick = () => {
     currentPath = "";
-    renderApp();
+    renderFromCache();
   };
   bcEl.appendChild(rootSpan);
 
@@ -210,7 +283,7 @@ function renderBreadcrumb(allItems = []) {
       folderSpan.textContent = part;
       folderSpan.onclick = () => {
         currentPath = targetPath;
-        renderApp();
+        renderFromCache();
       };
       bcEl.appendChild(folderSpan);
     });
@@ -295,7 +368,7 @@ function renderContent(allItems) {
         currentPath = item.parentPath ? `${item.parentPath}/${item.name}` : item.name;
         searchQuery = "";
         document.getElementById("search-input").value = "";
-        renderApp();
+        renderFromCache();
       } else {
         previewFile(item.id);
       }
@@ -361,7 +434,276 @@ function renderContent(allItems) {
   });
 }
 
-// Pratinjau File langsung di modal (Gambar, PDF, XLSX/XLS, DOCX)
+// ======================================================
+// IMPOR REKURSIF FOLDER & FILE (Drag & Drop / Pilih Folder)
+// ======================================================
+
+function readAllDirectoryEntries(dirReader) {
+  return new Promise((resolve, reject) => {
+    const collected = [];
+    function readNext() {
+      dirReader.readEntries(
+        (batch) => {
+          if (!batch || batch.length === 0) {
+            resolve(collected);
+          } else {
+            collected.push(...batch);
+            readNext();
+          }
+        },
+        (err) => reject(err)
+      );
+    }
+    readNext();
+  });
+}
+
+function getFileFromEntry(fileEntry) {
+  return new Promise((resolve, reject) => {
+    fileEntry.file(resolve, reject);
+  });
+}
+
+async function importFromEntriesAndFiles(entries, fallbackFiles, mode) {
+  // mode: "empty" (folder teratas jadi bucket) | "workspace" (masuk ke activeBucket/currentPath)
+  if ((!entries || entries.length === 0) && (!fallbackFiles || fallbackFiles.length === 0)) {
+    return;
+  }
+
+  const bucketsToCreate = new Set();
+  const foldersToCreate = []; // { bucketName, parentPath, name }
+  const filesToImport = [];   // { bucketName, parentPath, file }
+  const skipped = { unsupported: 0, zip: 0 };
+
+  function registerFile(file, targetBucket, parentPath) {
+    if (isIgnoredSystemFile(file.name)) return;
+    const ext = getFileExtension(file.name);
+    if (ext === "zip") {
+      skipped.zip++;
+      return;
+    }
+    if (!ALLOWED_EXT.includes(ext)) {
+      skipped.unsupported++;
+      return;
+    }
+    filesToImport.push({ bucketName: targetBucket, parentPath, file });
+  }
+
+  async function walkEntry(entry, bucketName, parentPath) {
+    if (entry.isDirectory) {
+      const folderName = entry.name.trim();
+      if (!bucketName) {
+        // Folder teratas pada tampilan awal otomatis jadi bucket
+        const bName = sanitizeBucketName(folderName);
+        bucketsToCreate.add(bName);
+        const children = await readAllDirectoryEntries(entry.createReader());
+        for (const child of children) {
+          await walkEntry(child, bName, "");
+        }
+        return;
+      }
+
+      foldersToCreate.push({ bucketName, parentPath, name: folderName });
+      const nextPath = parentPath ? `${parentPath}/${folderName}` : folderName;
+      const children = await readAllDirectoryEntries(entry.createReader());
+      for (const child of children) {
+        await walkEntry(child, bucketName, nextPath);
+      }
+      return;
+    }
+
+    if (entry.isFile) {
+      if (isIgnoredSystemFile(entry.name)) return;
+      const ext = getFileExtension(entry.name);
+      if (ext === "zip") {
+        skipped.zip++;
+        return;
+      }
+      if (!ALLOWED_EXT.includes(ext)) {
+        skipped.unsupported++;
+        return;
+      }
+      const file = await getFileFromEntry(entry);
+      let targetBucket = bucketName;
+      if (!targetBucket) {
+        targetBucket = "bucket-utama";
+        bucketsToCreate.add(targetBucket);
+      }
+      filesToImport.push({ bucketName: targetBucket, parentPath, file });
+    }
+  }
+
+  if (entries && entries.length > 0) {
+    for (const entry of entries) {
+      if (mode === "empty") {
+        await walkEntry(entry, null, "");
+      } else {
+        await walkEntry(entry, activeBucket, currentPath);
+      }
+    }
+  } else {
+    // Fallback untuk input webkitdirectory atau browser tanpa webkitGetAsEntry
+    for (const file of fallbackFiles) {
+      const rel = file.webkitRelativePath || "";
+      const parts = rel ? rel.split("/").filter(Boolean) : [];
+
+      if (parts.length > 1) {
+        if (mode === "empty") {
+          const bName = sanitizeBucketName(parts[0]);
+          bucketsToCreate.add(bName);
+          let acc = "";
+          for (let i = 1; i < parts.length - 1; i++) {
+            const seg = parts[i].trim();
+            foldersToCreate.push({ bucketName: bName, parentPath: acc, name: seg });
+            acc = acc ? `${acc}/${seg}` : seg;
+          }
+          registerFile(file, bName, acc);
+        } else {
+          let acc = currentPath;
+          for (let i = 0; i < parts.length - 1; i++) {
+            const seg = parts[i].trim();
+            foldersToCreate.push({ bucketName: activeBucket, parentPath: acc, name: seg });
+            acc = acc ? `${acc}/${seg}` : seg;
+          }
+          registerFile(file, activeBucket, acc);
+        }
+      } else if (mode === "empty") {
+        if (isIgnoredSystemFile(file.name)) continue;
+        const ext = getFileExtension(file.name);
+        if (ext === "zip") {
+          skipped.zip++;
+          continue;
+        }
+        if (!ALLOWED_EXT.includes(ext)) {
+          skipped.unsupported++;
+          continue;
+        }
+        const defaultBucket = "bucket-utama";
+        bucketsToCreate.add(defaultBucket);
+        filesToImport.push({ bucketName: defaultBucket, parentPath: "", file });
+      } else {
+        registerFile(file, activeBucket, currentPath);
+      }
+    }
+  }
+
+  // Simpan seluruh hasil ke IndexedDB dalam satu transaksi
+  if (bucketsToCreate.size === 0 && foldersToCreate.length === 0 && filesToImport.length === 0) {
+    if (skipped.zip > 0) {
+      showToast(
+        "File .zip belum bisa diimpor langsung. Ekstrak dulu lalu seret foldernya ke sini.",
+        "warn",
+        5000
+      );
+    } else if (skipped.unsupported > 0) {
+      showToast(
+        `Tidak ada file didukung yang diimpor (${skipped.unsupported} dilewati). Gunakan PDF, DOCX, XLSX, atau JPG.`,
+        "warn",
+        4500
+      );
+    }
+    return;
+  }
+
+  const existingBuckets = new Set(bucketsCache.map((b) => b.name));
+  const existingFolderKeys = new Set(
+    itemsCache
+      .filter((i) => i.type === "folder")
+      .map((i) => `${i.bucketName}||${i.parentPath}||${i.name.toLowerCase()}`)
+  );
+  const existingFileMap = new Map(
+    itemsCache
+      .filter((i) => i.type === "file")
+      .map((i) => [`${i.bucketName}||${i.parentPath}||${i.name.toLowerCase()}`, i.id])
+  );
+
+  let createdBuckets = 0;
+  let createdFolders = 0;
+  let savedFiles = 0;
+  let firstNewBucket = null;
+
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(["buckets", "items"], "readwrite");
+    const bucketStore = tx.objectStore("buckets");
+    const itemStore = tx.objectStore("items");
+    const nowIso = new Date().toISOString();
+
+    bucketsToCreate.forEach((bName) => {
+      if (!firstNewBucket) firstNewBucket = bName;
+      if (!existingBuckets.has(bName)) {
+        bucketStore.add({ name: bName, createdAt: nowIso });
+        existingBuckets.add(bName);
+        createdBuckets++;
+      }
+    });
+
+    foldersToCreate.forEach((f) => {
+      const key = `${f.bucketName}||${f.parentPath}||${f.name.toLowerCase()}`;
+      if (!existingFolderKeys.has(key)) {
+        itemStore.add({
+          bucketName: f.bucketName,
+          parentPath: f.parentPath,
+          name: f.name,
+          type: "folder",
+          size: 0,
+          createdAt: nowIso,
+        });
+        existingFolderKeys.add(key);
+        createdFolders++;
+      }
+    });
+
+    filesToImport.forEach(({ bucketName, parentPath, file }) => {
+      const key = `${bucketName}||${parentPath}||${file.name.toLowerCase()}`;
+      const record = {
+        bucketName,
+        parentPath,
+        name: file.name,
+        type: "file",
+        size: file.size,
+        mimeType: file.type,
+        dataBlob: file,
+        createdAt: nowIso,
+      };
+      if (existingFileMap.has(key)) {
+        record.id = existingFileMap.get(key);
+        itemStore.put(record);
+      } else {
+        itemStore.add(record);
+      }
+      savedFiles++;
+    });
+
+    tx.oncomplete = resolve;
+    tx.onerror = (e) => reject(e.target.error);
+  });
+
+  if (mode === "empty" && firstNewBucket) {
+    activeBucket = firstNewBucket;
+    currentPath = "";
+  }
+
+  await renderApp();
+
+  const summary = [];
+  if (createdBuckets > 0) summary.push(`${createdBuckets} bucket`);
+  if (createdFolders > 0) summary.push(`${createdFolders} folder`);
+  if (savedFiles > 0) summary.push(`${savedFiles} file`);
+
+  let msg = summary.length > 0
+    ? `Berhasil mengimpor ${summary.join(", ")}.`
+    : "Struktur sudah tersedia di penyimpanan.";
+
+  if (skipped.zip > 0) msg += ` (${skipped.zip} file .zip dilewati — ekstrak dulu)`;
+  else if (skipped.unsupported > 0) msg += ` (${skipped.unsupported} format lain dilewati)`;
+
+  showToast(msg, skipped.zip > 0 || skipped.unsupported > 0 ? "warn" : "success", 4500);
+}
+
+// ======================================================
+// PRATINJAU FILE (Gambar, PDF, XLSX/XLS, DOCX)
+// ======================================================
+
 async function previewFile(id) {
   const item = await getItemById(id);
   if (!item || !item.dataBlob) return;
@@ -456,12 +798,19 @@ async function previewFile(id) {
 
 async function renderExcelPreview(blob, container) {
   if (typeof XLSX === "undefined") {
-    renderPreviewFallback(
-      container,
-      "Pembaca pratinjau Excel (SheetJS) belum termuat.",
-      "Pastikan perangkat terhubung internet saat membuka halaman, atau klik tombol Unduh untuk membukanya di Microsoft Excel."
-    );
-    return;
+    renderPreviewFallback(container, "Memuat pembaca Excel...", "");
+    try {
+      await loadExternalScript("https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js");
+      container.innerHTML = "";
+    } catch {
+      container.innerHTML = "";
+      renderPreviewFallback(
+        container,
+        "Pembaca pratinjau Excel (SheetJS) gagal dimuat.",
+        "Periksa koneksi internet atau klik tombol Unduh untuk membukanya di Microsoft Excel."
+      );
+      return;
+    }
   }
 
   try {
@@ -559,7 +908,7 @@ async function renderExcelPreview(blob, container) {
     });
 
     drawSheet(workbook.SheetNames[0]);
-  } catch (err) {
+  } catch {
     renderPreviewFallback(
       container,
       "Gagal membaca isi file Excel.",
@@ -570,12 +919,19 @@ async function renderExcelPreview(blob, container) {
 
 async function renderDocxPreview(blob, container) {
   if (typeof mammoth === "undefined") {
-    renderPreviewFallback(
-      container,
-      "Pembaca pratinjau Word (Mammoth.js) belum termuat.",
-      "Pastikan perangkat terhubung internet saat membuka halaman, atau klik tombol Unduh untuk membukanya di Microsoft Word."
-    );
-    return;
+    renderPreviewFallback(container, "Memuat pembaca dokumen Word...", "");
+    try {
+      await loadExternalScript("https://cdn.jsdelivr.net/npm/mammoth/mammoth.browser.min.js");
+      container.innerHTML = "";
+    } catch {
+      container.innerHTML = "";
+      renderPreviewFallback(
+        container,
+        "Pembaca pratinjau Word (Mammoth.js) gagal dimuat.",
+        "Periksa koneksi internet atau klik tombol Unduh untuk membukanya di Microsoft Word."
+      );
+      return;
+    }
   }
 
   try {
@@ -586,7 +942,7 @@ async function renderDocxPreview(blob, container) {
     docWrap.className = "preview-docx";
     docWrap.innerHTML = result.value || "<p>Dokumen kosong.</p>";
     container.appendChild(docWrap);
-  } catch (err) {
+  } catch {
     renderPreviewFallback(
       container,
       "Gagal memuat pratinjau dokumen Word.",
@@ -619,14 +975,16 @@ function closePreviewModal() {
   }
 }
 
-// Tambah Bucket Baru
+// ======================================================
+// OPERASI BUCKET, FOLDER, RENAME, UNDUH, HAPUS
+// ======================================================
+
 function createBucket(name) {
-  const cleanName = name.trim().toLowerCase().replace(/\s+/g, "-");
-  if (!cleanName) return alert("Nama bucket tidak boleh kosong!");
+  const cleanName = sanitizeBucketName(name);
+  if (!name.trim()) return alert("Nama bucket tidak boleh kosong!");
 
   const tx = db.transaction("buckets", "readwrite");
-  const store = tx.objectStore("buckets");
-  const req = store.add({ name: cleanName, createdAt: new Date().toISOString() });
+  const req = tx.objectStore("buckets").add({ name: cleanName, createdAt: new Date().toISOString() });
 
   req.onsuccess = () => {
     activeBucket = cleanName;
@@ -642,18 +1000,17 @@ function createBucket(name) {
   };
 }
 
-// Hapus Bucket Aktif beserta seluruh isinya
 async function deleteActiveBucket() {
   if (!activeBucket) return;
   if (!confirm(`Yakin ingin menghapus "${activeBucket}" beserta seluruh isinya?`)) return;
 
-  const allItems = await getAllItems();
+  const targetBucket = activeBucket;
   const tx = db.transaction(["buckets", "items"], "readwrite");
-  tx.objectStore("buckets").delete(activeBucket);
+  tx.objectStore("buckets").delete(targetBucket);
 
   const itemStore = tx.objectStore("items");
-  allItems
-    .filter((i) => i.bucketName === activeBucket)
+  itemsCache
+    .filter((i) => i.bucketName === targetBucket)
     .forEach((i) => itemStore.delete(i.id));
 
   tx.oncomplete = () => {
@@ -665,11 +1022,19 @@ async function deleteActiveBucket() {
   };
 }
 
-// Buat Folder Baru
 function createFolder(folderName) {
   const cleanFolder = folderName.trim();
   if (!cleanFolder) return alert("Nama folder tidak boleh kosong!");
   if (cleanFolder.includes("/")) return alert("Nama folder tidak boleh mengandung karakter '/'.");
+
+  const isDuplicate = itemsCache.some(
+    (i) =>
+      i.bucketName === activeBucket &&
+      i.parentPath === currentPath &&
+      i.type === "folder" &&
+      i.name.toLowerCase() === cleanFolder.toLowerCase()
+  );
+  if (isDuplicate) return alert(`Folder "${cleanFolder}" sudah ada di sini.`);
 
   const tx = db.transaction("items", "readwrite");
   tx.objectStore("items").add({
@@ -687,7 +1052,6 @@ function createFolder(folderName) {
   };
 }
 
-// Ganti Nama File atau Folder
 function openRenameModal(item) {
   renameTarget = item;
   const input = document.getElementById("input-rename");
@@ -723,8 +1087,7 @@ async function saveRename() {
     return;
   }
 
-  const allItems = await getAllItems();
-  const isDuplicate = allItems.some(
+  const isDuplicate = itemsCache.some(
     (i) =>
       i.id !== renameTarget.id &&
       i.bucketName === renameTarget.bucketName &&
@@ -736,27 +1099,27 @@ async function saveRename() {
     return alert(`Nama "${newName}" sudah digunakan di folder ini.`);
   }
 
-  const targetCopy = { ...renameTarget };
-  const tx = db.transaction("items", "readwrite");
-  const store = tx.objectStore("items");
-  store.put({ ...targetCopy, name: newName });
+  // Ambil record penuh dari IndexedDB agar dataBlob asli tidak hilang
+  const fullTarget = await getItemById(renameTarget.id);
+  if (!fullTarget) return;
 
-  if (targetCopy.type === "folder") {
-    const oldPrefix = targetCopy.parentPath
-      ? `${targetCopy.parentPath}/${targetCopy.name}`
-      : targetCopy.name;
-    const newPrefix = targetCopy.parentPath
-      ? `${targetCopy.parentPath}/${newName}`
+  const affectedMeta = [];
+  if (fullTarget.type === "folder") {
+    const oldPrefix = fullTarget.parentPath
+      ? `${fullTarget.parentPath}/${fullTarget.name}`
+      : fullTarget.name;
+    const newPrefix = fullTarget.parentPath
+      ? `${fullTarget.parentPath}/${newName}`
       : newName;
 
-    allItems.forEach((item) => {
-      if (item.bucketName !== targetCopy.bucketName) return;
+    itemsCache.forEach((item) => {
+      if (item.bucketName !== fullTarget.bucketName) return;
       if (item.parentPath === oldPrefix) {
-        store.put({ ...item, parentPath: newPrefix });
+        affectedMeta.push({ id: item.id, newParentPath: newPrefix });
       } else if (item.parentPath.startsWith(`${oldPrefix}/`)) {
-        store.put({
-          ...item,
-          parentPath: newPrefix + item.parentPath.slice(oldPrefix.length),
+        affectedMeta.push({
+          id: item.id,
+          newParentPath: newPrefix + item.parentPath.slice(oldPrefix.length),
         });
       }
     });
@@ -768,43 +1131,23 @@ async function saveRename() {
     }
   }
 
+  const tx = db.transaction("items", "readwrite");
+  const store = tx.objectStore("items");
+  store.put({ ...fullTarget, name: newName });
+
+  affectedMeta.forEach(({ id, newParentPath }) => {
+    const req = store.get(id);
+    req.onsuccess = () => {
+      if (req.result) store.put({ ...req.result, parentPath: newParentPath });
+    };
+  });
+
   tx.oncomplete = () => {
     closeModal("modal-rename");
     renderApp();
   };
 }
 
-// Proses Upload File (mendukung tombol & drag-and-drop)
-function uploadFiles(fileList) {
-  if (!activeBucket || !fileList || fileList.length === 0) return;
-
-  const allowedExt = ["pdf", "doc", "docx", "xls", "xlsx", "jpg", "jpeg", "png"];
-  const tx = db.transaction("items", "readwrite");
-  const store = tx.objectStore("items");
-
-  Array.from(fileList).forEach((file) => {
-    const ext = getFileExtension(file.name);
-    if (!allowedExt.includes(ext)) {
-      alert(`Format file "${file.name}" tidak didukung. Gunakan PDF, DOCX, XLSX, atau JPG.`);
-      return;
-    }
-
-    store.add({
-      bucketName: activeBucket,
-      parentPath: currentPath,
-      name: file.name,
-      type: "file",
-      size: file.size,
-      mimeType: file.type,
-      dataBlob: file,
-      createdAt: new Date().toISOString(),
-    });
-  });
-
-  tx.oncomplete = () => renderApp();
-}
-
-// Unduh File
 async function downloadFile(id) {
   const item = await getItemById(id);
   if (!item || !item.dataBlob) return;
@@ -816,18 +1159,16 @@ async function downloadFile(id) {
   URL.revokeObjectURL(url);
 }
 
-// Hapus File atau Folder
 async function deleteItem(id, type, name, parentPath = "") {
   if (!confirm(`Hapus ${type === "folder" ? "folder" : "file"} "${name}"?`)) return;
 
-  const allItems = await getAllItems();
   const tx = db.transaction("items", "readwrite");
   const store = tx.objectStore("items");
   store.delete(id);
 
   if (type === "folder") {
     const targetPrefix = parentPath ? `${parentPath}/${name}` : name;
-    allItems
+    itemsCache
       .filter(
         (i) =>
           i.bucketName === activeBucket &&
@@ -860,10 +1201,26 @@ function closeModal(id) {
   }
 }
 
+// Ekstrak entries & files secara sinkron tepat saat event drop terjadi
+function extractDroppedData(dataTransfer) {
+  const entries = dataTransfer.items
+    ? Array.from(dataTransfer.items)
+        .filter((it) => it.kind === "file")
+        .map((it) => (typeof it.webkitGetAsEntry === "function" ? it.webkitGetAsEntry() : null))
+        .filter(Boolean)
+    : [];
+  const files = Array.from(dataTransfer.files || []);
+  return { entries, files };
+}
+
 // Event Listeners saat halaman dimuat
 window.addEventListener("DOMContentLoaded", async () => {
   await initDB();
   await renderApp();
+
+  // Cegah browser membuka file di tab baru bila user salah menjatuhkan sedikit di luar kotak
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => e.preventDefault());
 
   // Modal Bucket
   const inputBucket = document.getElementById("input-bucket-name");
@@ -903,36 +1260,90 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Hapus Bucket
   document.getElementById("btn-delete-bucket").onclick = deleteActiveBucket;
 
-  // Upload via Tombol
-  const fileInput = document.getElementById("file-input");
-  document.getElementById("btn-upload-trigger").onclick = () => fileInput.click();
-  fileInput.onchange = (e) => {
-    uploadFiles(e.target.files);
-    fileInput.value = "";
+  // === TAMPILAN AWAL (BELUM ADA BUCKET) — SERET & PILIH FOLDER ===
+  const emptyScreen = document.getElementById("no-bucket-state");
+  const emptyDropzone = document.getElementById("empty-dropzone");
+  const folderInputEmpty = document.getElementById("folder-input-empty");
+
+  document.getElementById("btn-empty-create-bucket").onclick = () => openModal("modal-bucket");
+  document.getElementById("btn-empty-pick-folder").onclick = () => folderInputEmpty.click();
+
+  folderInputEmpty.onchange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    folderInputEmpty.value = "";
+    await importFromEntriesAndFiles([], files, "empty");
   };
 
-  // Upload via Drag & Drop
+  emptyScreen.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    emptyDropzone.classList.add("dragover");
+  });
+
+  emptyScreen.addEventListener("dragleave", (e) => {
+    if (!emptyScreen.contains(e.relatedTarget)) {
+      emptyDropzone.classList.remove("dragover");
+    }
+  });
+
+  emptyScreen.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    emptyDropzone.classList.remove("dragover");
+    const { entries, files } = extractDroppedData(e.dataTransfer);
+    await importFromEntriesAndFiles(entries, files, "empty");
+  });
+
+  // === WORKSPACE — UNGGAH FILE & FOLDER ===
+  const fileInput = document.getElementById("file-input");
+  const folderInputWorkspace = document.getElementById("folder-input-workspace");
   const dropzone = document.getElementById("dropzone");
-  dropzone.onclick = () => fileInput.click();
+
+  document.getElementById("btn-upload-trigger").onclick = () => fileInput.click();
+  fileInput.onchange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    fileInput.value = "";
+    await importFromEntriesAndFiles([], files, "workspace");
+  };
+
+  document.getElementById("btn-workspace-pick-folder").onclick = (e) => {
+    e.stopPropagation();
+    folderInputWorkspace.click();
+  };
+  folderInputWorkspace.onchange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    folderInputWorkspace.value = "";
+    await importFromEntriesAndFiles([], files, "workspace");
+  };
+
+  dropzone.onclick = (e) => {
+    if (e.target.id === "btn-workspace-pick-folder") return;
+    fileInput.click();
+  };
 
   dropzone.addEventListener("dragover", (e) => {
     e.preventDefault();
     dropzone.classList.add("dragover");
   });
 
-  dropzone.addEventListener("dragleave", () => {
-    dropzone.classList.remove("dragover");
+  dropzone.addEventListener("dragleave", (e) => {
+    if (!dropzone.contains(e.relatedTarget)) {
+      dropzone.classList.remove("dragover");
+    }
   });
 
-  dropzone.addEventListener("drop", (e) => {
+  dropzone.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropzone.classList.remove("dragover");
-    uploadFiles(e.dataTransfer.files);
+    const { entries, files } = extractDroppedData(e.dataTransfer);
+    await importFromEntriesAndFiles(entries, files, "workspace");
   });
 
-  // Fitur Pencarian Real-time
+  // Fitur Pencarian Real-time (Debounce + Cache)
   document.getElementById("search-input").addEventListener("input", (e) => {
-    searchQuery = e.target.value;
-    renderApp();
+    clearTimeout(searchTimer);
+    const val = e.target.value;
+    searchTimer = setTimeout(() => {
+      searchQuery = val;
+      renderFromCache();
+    }, 150);
   });
 });

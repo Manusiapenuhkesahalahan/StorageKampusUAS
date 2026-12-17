@@ -47,9 +47,37 @@
 
     <!-- Area Konten Utama -->
     <main class="main-content">
-      <!-- Tampilan jika belum ada bucket sama sekali -->
+      <!-- Tampilan Awal (Belum Ada Bucket) — Mendukung Seret Folder & File -->
       <div id="no-bucket-state" class="empty-screen hidden">
-        <p>Belum ada bucket. Klik <strong>Buat bucket</strong> di sebelah kiri untuk memulai.</p>
+        <div id="empty-dropzone" class="empty-dropzone-card">
+          <div class="empty-dropzone-icon" aria-hidden="true">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+              <path d="M12 11v6"></path>
+              <path d="m9.5 13.5 2.5-2.5 2.5 2.5"></path>
+            </svg>
+          </div>
+          <h2>Seret folder bucket ke sini</h2>
+          <p class="empty-dropzone-desc">
+            Setiap folder utama yang diseret otomatis menjadi <strong>bucket baru</strong>,
+            lengkap dengan seluruh subfolder dan file (PDF, DOCX, XLSX, JPG, PNG) di dalamnya.
+          </p>
+          <div class="empty-dropzone-actions">
+            <button id="btn-empty-pick-folder" class="btn btn-primary btn-with-icon" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+              </svg>
+              <span>Pilih folder</span>
+            </button>
+            <button id="btn-empty-create-bucket" class="btn btn-outline" type="button">
+              Buat bucket manual
+            </button>
+          </div>
+          <p class="empty-dropzone-hint">
+            Tip: seret langsung folder seperti <code>bucket-akademik</code>, <code>bucket-dosen</code>, dst. (ekstrak terlebih dahulu jika masih berbentuk <code>.zip</code>).
+          </p>
+          <input id="folder-input-empty" type="file" webkitdirectory directory multiple hidden />
+        </div>
       </div>
 
       <!-- Tampilan Workspace Bucket Aktif -->
@@ -83,12 +111,22 @@
               accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
               hidden
             />
+            <input
+              type="file"
+              id="folder-input-workspace"
+              webkitdirectory
+              directory
+              multiple
+              hidden
+            />
           </div>
         </header>
 
-        <!-- Area Drag and Drop -->
+        <!-- Area Drag and Drop (Mendukung File & Folder) -->
         <div id="dropzone" class="dropzone">
-          Seret file ke sini untuk mengunggah ke <strong id="dropzone-target">bucket-akademik/</strong>
+          Seret file atau folder ke sini untuk mengunggah ke <strong id="dropzone-target">bucket-akademik/</strong>
+          <span class="dropzone-sep">·</span>
+          <button id="btn-workspace-pick-folder" class="dropzone-link" type="button">Pilih folder</button>
         </div>
 
         <!-- Area Daftar Folder dan File -->
@@ -162,9 +200,9 @@
     </div>
   </div>
 
-  <!-- Library opsional untuk pratinjau Excel (.xlsx/.xls) dan Word (.docx) -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/mammoth/mammoth.browser.min.js" defer></script>
+  <!-- Notifikasi Toast -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
   <script src="app.js"></script>
 </body>
 </html>
