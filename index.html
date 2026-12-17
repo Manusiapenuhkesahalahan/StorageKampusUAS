@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bucket Storage - Cloud Computing</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-container">
+    <!-- Sidebar Kiri -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <ellipse cx="12" cy="5" rx="8" ry="3"></ellipse>
+              <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
+              <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"></path>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>Bucket Storage</h1>
+            <span class="brand-subtitle">Cloud Object Console</span>
+          </div>
+        </div>
+
+        <button id="btn-open-bucket-modal" class="btn btn-primary btn-full btn-with-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Buat bucket</span>
+        </button>
+
+        <div class="sidebar-section-label">Daftar Bucket</div>
+      </div>
+
+      <nav class="bucket-list" id="bucket-list">
+        <!-- Daftar bucket dimuat otomatis oleh JavaScript -->
+      </nav>
+
+      <div class="sidebar-footer" id="storage-summary">
+        Total terpakai: 0 B di 0 bucket
+      </div>
+    </aside>
+
+    <!-- Area Konten Utama -->
+    <main class="main-content">
+      <!-- Tampilan jika belum ada bucket sama sekali -->
+      <div id="no-bucket-state" class="empty-screen hidden">
+        <p>Belum ada bucket. Klik <strong>Buat bucket</strong> di sebelah kiri untuk memulai.</p>
+      </div>
+
+      <!-- Tampilan Workspace Bucket Aktif -->
+      <div id="workspace" class="workspace">
+        <header class="workspace-header">
+          <div class="breadcrumb" id="breadcrumb">
+            <span class="crumb-link">bucket-akademik</span>
+          </div>
+
+          <div class="toolbar">
+            <input
+              type="text"
+              id="search-input"
+              class="search-input"
+              placeholder="Cari nama..."
+              autocomplete="off"
+            />
+            <button id="btn-open-folder-modal" class="btn btn-outline">
+              Folder baru
+            </button>
+            <button id="btn-upload-trigger" class="btn btn-primary">
+              Unggah file
+            </button>
+            <button id="btn-delete-bucket" class="btn btn-danger-outline">
+              Hapus bucket
+            </button>
+            <input
+              type="file"
+              id="file-input"
+              multiple
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
+              hidden
+            />
+          </div>
+        </header>
+
+        <!-- Area Drag and Drop -->
+        <div id="dropzone" class="dropzone">
+          Seret file ke sini untuk mengunggah ke <strong id="dropzone-target">bucket-akademik/</strong>
+        </div>
+
+        <!-- Area Daftar Folder dan File -->
+        <section class="content-area" id="content-area">
+          <div class="empty-folder-box" id="empty-folder-box">
+            Folder ini kosong. Unggah file atau buat folder baru.
+          </div>
+          <div class="item-list hidden" id="item-list"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal Buat Bucket -->
+  <div id="modal-bucket" class="modal hidden">
+    <div class="modal-card">
+      <h3>Buat Bucket Baru</h3>
+      <p class="modal-hint">Gunakan huruf kecil, angka, atau tanda hubung (contoh: <code>bucket-akademik</code>)</p>
+      <input type="text" id="input-bucket-name" class="modal-input" placeholder="Nama bucket..." />
+      <div class="modal-actions">
+        <button class="btn btn-outline" onclick="closeModal('modal-bucket')">Batal</button>
+        <button id="btn-save-bucket" class="btn btn-primary">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Buat Folder -->
+  <div id="modal-folder" class="modal hidden">
+    <div class="modal-card">
+      <h3>Buat Folder Baru</h3>
+      <p class="modal-hint">Contoh: <code>Data_Mahasiswa</code>, <code>RPS</code>, <code>Data Nilai</code></p>
+      <input type="text" id="input-folder-name" class="modal-input" placeholder="Nama folder..." />
+      <div class="modal-actions">
+        <button class="btn btn-outline" onclick="closeModal('modal-folder')">Batal</button>
+        <button id="btn-save-folder" class="btn btn-primary">Buat Folder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Ganti Nama -->
+  <div id="modal-rename" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="modal-rename-title">Ganti Nama</h3>
+      <p id="modal-rename-hint" class="modal-hint"></p>
+      <input type="text" id="input-rename" class="modal-input" placeholder="Nama baru..." />
+      <div class="modal-actions">
+        <button class="btn btn-outline" onclick="closeModal('modal-rename')">Batal</button>
+        <button id="btn-save-rename" class="btn btn-primary">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Pratinjau File -->
+  <div id="modal-preview" class="modal hidden">
+    <div class="preview-card">
+      <div class="preview-header">
+        <div class="preview-title-wrap">
+          <span id="preview-badge" class="item-badge badge-file">FILE</span>
+          <div class="preview-title-text">
+            <h3 id="preview-filename">Nama File</h3>
+            <p id="preview-meta" class="preview-meta"></p>
+          </div>
+        </div>
+        <div class="preview-actions">
+          <button id="btn-preview-newtab" class="btn btn-outline btn-small hidden">Tab baru</button>
+          <button id="btn-preview-download" class="btn btn-primary btn-small">Unduh</button>
+          <button class="btn btn-outline btn-small" onclick="closeModal('modal-preview')">Tutup</button>
+        </div>
+      </div>
+      <div id="preview-body" class="preview-body"></div>
+    </div>
+  </div>
+
+  <!-- Library opsional untuk pratinjau Excel (.xlsx/.xls) dan Word (.docx) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/mammoth/mammoth.browser.min.js" defer></script>
+  <script src="app.js"></script>
+</body>
+</html>
