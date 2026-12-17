@@ -49,6 +49,21 @@ const CHEVRON_ICON_SVG = `
   </svg>
 `;
 
+const FOLDER_UPLOAD_ICON_SVG = `
+  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+    <path d="M12 11v6"></path>
+    <path d="m9.5 13.5 2.5-2.5 2.5 2.5"></path>
+  </svg>
+`;
+
+const SEARCH_ICON_SVG = `
+  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="11" cy="11" r="7"></circle>
+    <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+  </svg>
+`;
+
 // Notifikasi toast non-blocking
 function showToast(message, variant = "success", duration = 3800) {
   const container = document.getElementById("toast-container");
@@ -302,9 +317,62 @@ function renderBreadcrumb(allItems = []) {
   document.getElementById("dropzone-target").textContent = displayTarget;
 }
 
+// Render kotak kosong penuh (folder kosong / hasil pencarian kosong)
+function renderEmptyFolderBox(emptyBox) {
+  emptyBox.innerHTML = "";
+  const isSearching = searchQuery.trim() !== "";
+  emptyBox.classList.toggle("is-search-empty", isSearching);
+  if (isSearching) emptyBox.classList.remove("dragover");
+
+  const iconWrap = document.createElement("div");
+  iconWrap.className = "empty-dropzone-icon";
+  iconWrap.innerHTML = isSearching ? SEARCH_ICON_SVG : FOLDER_UPLOAD_ICON_SVG;
+  emptyBox.appendChild(iconWrap);
+
+  const title = document.createElement("p");
+  title.className = "empty-folder-title";
+  title.textContent = isSearching
+    ? `Tidak ditemukan "${searchQuery}"`
+    : "Folder ini kosong";
+  emptyBox.appendChild(title);
+
+  const desc = document.createElement("p");
+  desc.className = "empty-folder-desc";
+
+  if (isSearching) {
+    desc.textContent = "Coba kata kunci lain atau hapus teks di kolom pencarian.";
+    emptyBox.appendChild(desc);
+    return;
+  }
+
+  const displayTarget = currentPath ? `${activeBucket}/${currentPath}/` : `${activeBucket}/`;
+  desc.append("Seret file atau folder ke sini untuk mengunggah ke ");
+  const strong = document.createElement("strong");
+  strong.textContent = displayTarget;
+  desc.appendChild(strong);
+
+  const sep = document.createElement("span");
+  sep.className = "dropzone-sep";
+  sep.textContent = "·";
+  desc.appendChild(sep);
+
+  const pickBtn = document.createElement("button");
+  pickBtn.type = "button";
+  pickBtn.className = "dropzone-link";
+  pickBtn.textContent = "Pilih folder";
+  pickBtn.onclick = (e) => {
+    e.stopPropagation();
+    document.getElementById("folder-input-workspace").click();
+  };
+  desc.appendChild(pickBtn);
+
+  emptyBox.appendChild(desc);
+}
+
 // Render daftar folder dan file
 function renderContent(allItems) {
   const emptyBox = document.getElementById("empty-folder-box");
+  const dropzoneEl = document.getElementById("dropzone");
   const listEl = document.getElementById("item-list");
   listEl.innerHTML = "";
 
@@ -324,14 +392,14 @@ function renderContent(allItems) {
 
   if (filtered.length === 0) {
     emptyBox.classList.remove("hidden");
-    emptyBox.textContent = searchQuery
-      ? `Tidak ditemukan file atau folder dengan kata kunci "${searchQuery}".`
-      : "Folder ini kosong. Unggah file atau buat folder baru.";
+    dropzoneEl.classList.add("hidden");
     listEl.classList.add("hidden");
+    renderEmptyFolderBox(emptyBox);
     return;
   }
 
   emptyBox.classList.add("hidden");
+  dropzoneEl.classList.remove("hidden");
   listEl.classList.remove("hidden");
 
   filtered.forEach((item) => {
@@ -1175,6 +1243,10 @@ async function deleteItem(id, type, name, parentPath = "") {
           (i.parentPath === targetPrefix || i.parentPath.startsWith(`${targetPrefix}/`))
       )
       .forEach((sub) => store.delete(sub.id));
+
+    if (currentPath === targetPrefix || currentPath.startsWith(`${targetPrefix}/`)) {
+      currentPath = parentPath;
+    }
   }
 
   tx.oncomplete = () => renderApp();
@@ -1218,7 +1290,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   await initDB();
   await renderApp();
 
-  // Cegah browser membuka file di tab baru bila user salah menjatuhkan sedikit di luar kotak
+  // Cegah browser membuka file di tab baru bila user menjatuhkan di luar area dropzone
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => e.preventDefault());
 
@@ -1296,6 +1368,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const fileInput = document.getElementById("file-input");
   const folderInputWorkspace = document.getElementById("folder-input-workspace");
   const dropzone = document.getElementById("dropzone");
+  const emptyFolderBox = document.getElementById("empty-folder-box");
 
   document.getElementById("btn-upload-trigger").onclick = () => fileInput.click();
   fileInput.onchange = async (e) => {
@@ -1314,8 +1387,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     await importFromEntriesAndFiles([], files, "workspace");
   };
 
+  // Dropzone ringkas (saat folder sudah berisi item)
   dropzone.onclick = (e) => {
-    if (e.target.id === "btn-workspace-pick-folder") return;
+    if (e.target.closest("#btn-workspace-pick-folder")) return;
     fileInput.click();
   };
 
@@ -1333,6 +1407,33 @@ window.addEventListener("DOMContentLoaded", async () => {
   dropzone.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropzone.classList.remove("dragover");
+    const { entries, files } = extractDroppedData(e.dataTransfer);
+    await importFromEntriesAndFiles(entries, files, "workspace");
+  });
+
+  // Kotak kosong penuh (saat folder belum ada isinya)
+  emptyFolderBox.onclick = (e) => {
+    if (e.target.closest(".dropzone-link")) return;
+    if (searchQuery.trim() !== "") return;
+    fileInput.click();
+  };
+
+  emptyFolderBox.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (searchQuery.trim() !== "") return;
+    emptyFolderBox.classList.add("dragover");
+  });
+
+  emptyFolderBox.addEventListener("dragleave", (e) => {
+    if (!emptyFolderBox.contains(e.relatedTarget)) {
+      emptyFolderBox.classList.remove("dragover");
+    }
+  });
+
+  emptyFolderBox.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    emptyFolderBox.classList.remove("dragover");
+    if (searchQuery.trim() !== "") return;
     const { entries, files } = extractDroppedData(e.dataTransfer);
     await importFromEntriesAndFiles(entries, files, "workspace");
   });
